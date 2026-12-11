@@ -1,309 +1,235 @@
-"""Build the 50-question 'Tenglamani yeching' bank as HTML (rendered to PDF by render.js).
+"""Write the three HTML documents; render.js turns them into PDFs."""
+import html, pathlib
+from collections import Counter
+from questions import Q, LEVELS, LET, fr, mx
+import re
 
-Every answer is checked with exact Fraction arithmetic before the HTML is written.
-"""
-from fractions import Fraction as F
-import random, html, pathlib
+_VAR = re.compile(r'(?<![A-Za-z<>/="\'])([xyab])(?![A-Za-z"=])')
+
+
+def var(s):
+    """Set single-letter variables in math italic, outside of HTML tags."""
+    return "".join(part if part.startswith("<") else _VAR.sub(r'<i>\1</i>', part)
+                   for part in re.split(r'(<[^>]+>)', s))
 
 HERE = pathlib.Path(__file__).parent
+OUT = HERE / "html"
+OUT.mkdir(exist_ok=True)
+BRAND = "Iqidorlab"
+TITLE = "TENGLAMANI YECHING"
+SUB = "Prezident maktabiga kirish imtihonlariga tayyorgarlik"
+
+BASE_CSS = """
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+body { font-family: "FreeSerif", "DejaVu Serif", serif; color: #14171c; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.sans { font-family: "Inter", "DejaVu Sans", sans-serif; }
+.fr { display: inline-flex; flex-direction: column; vertical-align: middle; text-align: center; font-size: 80%; line-height: 1.08; margin: 0 2px; }
+.fr span:first-child { border-bottom: 1px solid currentColor; padding: 0 2px 1px; }
+.fr span:last-child { padding-top: 1px; }
+:root { --ink: #1f3a5f; --muted: #5b6472; --rule: #c9d1dc; --soft: #eef2f7; }
+"""
+
+# ------------------------------------------------------------------ student booklet
+STUDENT_CSS = BASE_CSS + """
+@page { size: A4; margin: 0; }
+.page { width: 210mm; height: 297mm; padding: 12mm 12mm 9mm; display: flex; flex-direction: column; break-after: page; overflow: hidden; position: relative; }
+.page:last-child { break-after: auto; }
+.mast { border-bottom: 2px solid var(--ink); padding-bottom: 3.2mm; margin-bottom: 3.5mm; }
+.mast .row { display: flex; justify-content: space-between; align-items: flex-end; }
+.mast h1 { font-family: "Inter", sans-serif; font-weight: 800; font-size: 23pt; letter-spacing: .04em; color: var(--ink); margin: 0; line-height: 1; }
+.mast .sub { font-family: "Inter", sans-serif; font-size: 10.5pt; color: var(--muted); margin-top: 1.6mm; }
+.mast .tag { font-family: "Inter", sans-serif; font-size: 8pt; color: var(--muted); text-align: right; line-height: 1.5; }
+.mast .tag b { color: var(--ink); }
+.fields { display: flex; gap: 6mm; margin-top: 3mm; font-family: "Inter", sans-serif; font-size: 8.5pt; color: var(--muted); }
+.fields span { flex: 1; border-bottom: 1px solid var(--rule); padding-bottom: 1mm; }
+.fields span.s { flex: .45; }
+.run { display: flex; justify-content: space-between; font-family: "Inter", sans-serif; font-size: 8pt; color: var(--muted);
+       border-bottom: 1px solid var(--rule); padding-bottom: 1.6mm; margin-bottom: 3.5mm; letter-spacing: .03em; }
+.run b { color: var(--ink); font-weight: 700; letter-spacing: .06em; }
+.grid { flex: 1; display: flex; gap: 0; min-height: 0; }
+.col { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.col:first-child { padding-right: 5mm; border-right: 1px solid var(--rule); }
+.col:last-child { padding-left: 5mm; }
+.band { font-family: "Inter", sans-serif; font-size: 8.4pt; font-weight: 700; letter-spacing: .05em; text-transform: uppercase;
+        color: var(--ink); background: var(--soft); border-left: 3px solid var(--ink); padding: 1.3mm 2.5mm; margin: 0 0 2.2mm; }
+.band span { font-weight: 500; color: var(--muted); text-transform: none; letter-spacing: 0; }
+.q { flex: 1 1 auto; border-bottom: 1px dashed #d5dbe3; padding: 0 0 2mm; margin-bottom: 2.6mm; display: flex; flex-direction: column; }
+.col > .q:last-child { border-bottom: none; margin-bottom: 0; }
+.qh { font-size: 11.2pt; line-height: 1.36; }
+.num { font-family: "Inter", sans-serif; font-weight: 700; font-size: 10pt; color: #fff; background: var(--ink);
+       display: inline-block; min-width: 6.4mm; text-align: center; border-radius: 1.2mm; padding: .2mm 1mm; margin-right: 1.6mm; }
+.eq { text-align: center; font-size: 13pt; margin: 2.2mm 0 2.4mm; white-space: nowrap; }
+.opts { display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: 2mm; row-gap: 1mm; font-size: 11pt; margin-top: 1.2mm; }
+.opt { white-space: nowrap; }
+.opt b { font-family: "Inter", sans-serif; font-weight: 600; font-size: 9pt; color: var(--ink); margin-right: .8mm; }
+footer { display: flex; justify-content: space-between; align-items: center; margin-top: 3mm; padding-top: 1.8mm; border-top: 1px solid var(--rule);
+         font-family: "Inter", sans-serif; font-size: 7.6pt; color: #8a93a0; }
+footer .brand { font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: #8a9bb3; }
+footer .pg { font-weight: 600; color: var(--muted); }
+"""
+
+PAGES = [(1, 6, 12), (13, 19, 25), (26, 32, 38), (39, 44, 50)]  # (first, last of left col, last)
+LEVEL_START = {LEVELS[k][2]: k for k in LEVELS}
 
 
-def fr(a, b):
-    return f'<span class="fr"><span>{a}</span><span>{b}</span></span>'
+def q_block(n):
+    it = Q[n - 1]
+    out = ""
+    if n in LEVEL_START:
+        name, word, a, b = LEVELS[LEVEL_START[n]]
+        out += f'<div class="band">{name} · {word} <span>({a}–{b}-savollar)</span></div>'
+    eq = f'<div class="eq">{var(it["eq"])}</div>' if it["eq"] else ""
+    opts = "".join(f'<span class="opt"><b>{LET[i]})</b>{o}</span>' for i, o in enumerate(it["opts"]))
+    out += (f'<div class="q" id="q{n}"><div class="qh"><span class="num">{n}</span>{var(it["prompt"])}</div>'
+            f'{eq}<div class="opts">{opts}</div></div>')
+    return out
 
 
-def mx(w, a, b):
-    return f'{w}{fr(a, b)}'
+def footer(p):
+    return (f'<footer><span class="brand">{BRAND}</span><span>{TITLE.title()} · 50 ta test</span>'
+            f'<span class="pg">{p} / 4</span></footer>')
 
 
-# ---------------------------------------------------------------- questions
-# (prompt, equation_html, correct, [4 distractors], short_solution, check)
-# check(): returns True when `correct` really solves the task.
-Q = []
+pages = []
+for p, (a, m, b) in enumerate(PAGES, 1):
+    if p == 1:
+        top = (f'<div class="mast"><div class="row"><div><h1>{TITLE}</h1><div class="sub">{SUB}</div></div>'
+               f'<div class="tag"><b>50 ta test</b> · 3 daraja<br>Har bir savolda bitta to\'g\'ri javob</div></div>'
+               '<div class="fields"><span>F.I.Sh.:</span><span class="s">Sinf:</span><span class="s">Sana:</span><span class="s">Natija: &nbsp;&nbsp;&nbsp;/ 50</span></div></div>')
+    else:
+        top = f'<div class="run"><b>{TITLE}</b><span>{SUB}</span></div>'
+    left = "".join(q_block(n) for n in range(a, m + 1))
+    right = "".join(q_block(n) for n in range(m + 1, b + 1))
+    pages.append(f'<section class="page">{top}<div class="grid"><div class="col">{left}</div>'
+                 f'<div class="col">{right}</div></div>{footer(p)}</section>')
+
+(OUT / "questions.html").write_text(
+    f'<!DOCTYPE html><html lang="uz"><head><meta charset="utf-8"><title>{TITLE.title()} — 50 ta savol</title>'
+    f'<style>{STUDENT_CSS}</style></head><body>{"".join(pages)}</body></html>', encoding="utf-8")
+
+# ------------------------------------------------------------------ flowing documents (key, analysis)
+DOC_CSS = BASE_CSS + """
+@page { size: A4; margin: 15mm 15mm 16mm; }
+body { font-size: 10.2pt; line-height: 1.45; }
+.mast { border-bottom: 2px solid var(--ink); padding-bottom: 3mm; margin-bottom: 5mm; display: flex; justify-content: space-between; align-items: flex-end; }
+.mast h1 { font-family: "Inter", sans-serif; font-weight: 800; font-size: 19pt; letter-spacing: .03em; color: var(--ink); margin: 0; }
+.mast .sub { font-family: "Inter", sans-serif; font-size: 9.5pt; color: var(--muted); margin-top: 1mm; }
+.mast .brand { font-family: "Inter", sans-serif; font-weight: 700; letter-spacing: .14em; font-size: 8pt; color: #8a9bb3; text-transform: uppercase; }
+h2 { font-family: "Inter", sans-serif; font-size: 11.5pt; color: var(--ink); margin: 6mm 0 2.5mm; break-after: avoid; }
+h3 { font-family: "Inter", sans-serif; font-size: 10pt; color: var(--ink); margin: 4mm 0 1.5mm; break-after: avoid; }
+p { margin: 0 0 2.2mm; }
+table { width: 100%; border-collapse: collapse; font-size: 9.2pt; }
+th { font-family: "Inter", sans-serif; font-size: 8.2pt; text-align: left; color: var(--ink); background: var(--soft); padding: 1.6mm 2mm; border-bottom: 1px solid var(--rule); }
+td { padding: 1.4mm 2mm; border-bottom: 1px solid #e1e6ed; vertical-align: top; }
+tr { break-inside: avoid; }
+.lvl { font-family: "Inter", sans-serif; font-size: 7.6pt; font-weight: 700; color: var(--ink); background: var(--soft); border-radius: 1mm; padding: .2mm 1.4mm; white-space: nowrap; }
+.k { font-family: "Inter", sans-serif; font-weight: 700; color: #fff; background: var(--ink); border-radius: 1mm; padding: .2mm 1.6mm; }
+.grid5 { display: grid; grid-template-columns: repeat(5, 1fr); gap: 0; border: 1px solid var(--rule); margin-bottom: 4mm; }
+.grid5 div { border: .5px solid #dde3ea; padding: 1.3mm 2mm; font-size: 9.6pt; display: flex; align-items: center; gap: 2mm; }
+.grid5 .n { font-family: "Inter", sans-serif; font-size: 8pt; color: var(--muted); min-width: 5mm; }
+.sol-list { columns: 2; column-gap: 8mm; }
+.sol { break-inside: avoid; margin-bottom: 2.4mm; font-size: 9.4pt; }
+.sol .n { font-family: "Inter", sans-serif; font-weight: 700; color: var(--ink); }
+.note { font-size: 8.8pt; color: var(--muted); }
+.box { background: var(--soft); border-left: 3px solid var(--ink); padding: 2.5mm 3.5mm; margin: 2mm 0 3mm; break-inside: avoid; }
+ul { margin: 0 0 2mm; padding-left: 5mm; } li { margin-bottom: 1mm; }
+.eqs { white-space: nowrap; }
+"""
 
 
-def q(prompt, eq, correct, dist, sol, check, new=False):
-    assert check(), eq
-    assert len(dist) == 4 and correct not in dist and len(set(dist)) == 4, eq
-    Q.append(dict(prompt=prompt, eq=eq, correct=correct, dist=dist, sol=sol, new=new))
+def doc(title, sub, body):
+    return (f'<!DOCTYPE html><html lang="uz"><head><meta charset="utf-8"><title>{title}</title><style>{DOC_CSS}</style></head><body>'
+            f'<div class="mast"><div><h1>{title}</h1><div class="sub">{sub}</div></div><div class="brand">{BRAND}</div></div>{body}</body></html>')
 
 
-TY = "Tenglamani yeching:"
-
-# I. Qavsli, ikki tomonli tenglamalar ------------------------------------
-q(TY, "6·(7 − x) + 5 = 4·(8 − x) + 3", "6", ["4", "8", "12", "3"],
-  "47 − 6x = 35 − 4x ⇒ 2x = 12 ⇒ x = 6",
-  lambda: (x := 6) and 6*(7-x)+5 == 4*(8-x)+3)
-q(TY, "9·(x − 4) − 7 = 5·(x + 3) + 2", "15", ["13", "17", "60", "11"],
-  "9x − 43 = 5x + 17 ⇒ 4x = 60 ⇒ x = 15",
-  lambda: (x := 15) and 9*(x-4)-7 == 5*(x+3)+2)
-q(TY, "8·(12 − x) + 3·x = 2·(x + 20) + 7", "7", ["9", "5", "49", "8"],
-  "96 − 5x = 2x + 47 ⇒ 7x = 49 ⇒ x = 7",
-  lambda: (x := 7) and 8*(12-x)+3*x == 2*(x+20)+7)
-q(TY, "3·(2·x + 5) − 4·(x − 1) = 37", "9", ["7", "11", "18", "5"],
-  "6x + 15 − 4x + 4 = 37 ⇒ 2x = 18 ⇒ x = 9",
-  lambda: (x := 9) and 3*(2*x+5)-4*(x-1) == 37)
-q(TY, "5·(9 − x) + 3·(x + 7) = 50", "8", ["6", "33", "4", "16"],
-  "66 − 2x = 50 ⇒ 2x = 16 ⇒ x = 8",
-  lambda: (x := 8) and 5*(9-x)+3*(x+7) == 50)
-q(TY, "11·(x − 3) = 7·(x + 5) − 4·(x − 1)", "9", ["8", "11", "12", "7"],
-  "11x − 33 = 3x + 39 ⇒ 8x = 72 ⇒ x = 9  (−4·(−1) = +4 ga e'tibor!)",
-  lambda: (x := 9) and 11*(x-3) == 7*(x+5)-4*(x-1))
-q(TY, "4·(25 − 2·x) + 6 = 3·(20 − x) + 11", "7", ["9", "5", "35", "13"],
-  "106 − 8x = 71 − 3x ⇒ 5x = 35 ⇒ x = 7",
-  lambda: (x := 7) and 4*(25-2*x)+6 == 3*(20-x)+11)
-q(TY, "12·(x + 1) − 5·(2·x − 3) = 47", "10", ["4", "20", "8", "7"],
-  "12x + 12 − 10x + 15 = 47 ⇒ 2x = 20 ⇒ x = 10",
-  lambda: (x := 10) and 12*(x+1)-5*(2*x-3) == 47)
-q(TY, "2·(3·(x − 1) + 4) = 5·x + 9", "7", ["5", "9", "1", "3"],
-  "2·(3x + 1) = 6x + 2 = 5x + 9 ⇒ x = 7",
-  lambda: (x := 7) and 2*(3*(x-1)+4) == 5*x+9, new=True)
-q(TY, "100 − 3·(x + 2·(x − 5)) = 31", "11", ["9", "13", "7", "23"],
-  "x + 2(x − 5) = 3x − 10;  3(3x − 10) = 69 ⇒ 3x − 10 = 23 ⇒ x = 11",
-  lambda: (x := 11) and 100-3*(x+2*(x-5)) == 31, new=True)
-
-# II. Ko'p xonali sonlar, bo'lish, qulay usul ---------------------------
-q(TY, "(4500 − x) : 6 = 35 · 20", "300", ["8700", "200", "1200", "3000"],
-  "4500 − x = 700·6 = 4200 ⇒ x = 300",
-  lambda: (x := 300) and F(4500-x, 6) == 35*20)
-q(TY, "(x + 1250) : 25 = 18 · 9", "2800", ["4050", "5300", "2700", "2900"],
-  "x + 1250 = 162·25 = 4050 ⇒ x = 2800",
-  lambda: (x := 2800) and F(x+1250, 25) == 18*9)
-q(TY, "7200 : (x − 40) = 48 · 5", "70", ["30", "10", "110", "60"],
-  "7200 : (x − 40) = 240 ⇒ x − 40 = 30 ⇒ x = 70",
-  lambda: (x := 70) and F(7200, x-40) == 48*5)
-q(TY, "(3·x − 150) : 15 = 2400 : 48", "300", ["200", "250", "350", "150"],
-  "2400 : 48 = 50 ⇒ 3x − 150 = 750 ⇒ 3x = 900 ⇒ x = 300",
-  lambda: (x := 300) and F(3*x-150, 15) == F(2400, 48))
-q(TY, "9600 : (x : 4) = 16 · 15", "160", ["40", "10", "640", "120"],
-  "x : 4 = 9600 : 240 = 40 ⇒ x = 160",
-  lambda: (x := 160) and F(9600, F(x, 4)) == 16*15)
-q(TY, "(x : 8 + 125) · 4 = 1300", "1600", ["200", "2600", "800", "1200"],
-  "x : 8 + 125 = 325 ⇒ x : 8 = 200 ⇒ x = 1600",
-  lambda: (x := 1600) and (F(x, 8)+125)*4 == 1300)
-q(TY, "5040 : (130 − x) = 7 · 8", "40", ["90", "220", "50", "30"],
-  "130 − x = 5040 : 56 = 90 ⇒ x = 40",
-  lambda: (x := 40) and F(5040, 130-x) == 7*8)
-q(TY, "(x − 375) : 25 + 48 = 6 · 17", "1725", ["1350", "1500", "1975", "2125"],
-  "(x − 375) : 25 = 102 − 48 = 54 ⇒ x − 375 = 1350 ⇒ x = 1725",
-  lambda: (x := 1725) and F(x-375, 25)+48 == 6*17)
-q("Qulay usul bilan yeching:", "25·x − 25·36 + 25·11 = 2500", "125", ["100", "75", "150", "136"],
-  "25·(x − 36 + 11) = 2500 ⇒ x − 25 = 100 ⇒ x = 125",
-  lambda: (x := 125) and 25*x-25*36+25*11 == 2500, new=True)
-q("Qulay usul bilan yeching:", "48·x + 52·x = 37·240 + 63·240", "240", ["100", "120", "200", "480"],
-  "100·x = 100·240 ⇒ x = 240",
-  lambda: (x := 240) and 48*x+52*x == 37*240+63*240, new=True)
-
-# III. Kasr va o'nli kasrli tenglamalar ---------------------------------
-q(TY, f"x − {mx(2,1,3)} = {mx(1,1,2)} + {fr(3,4)}", mx(4, 7, 12),
-  [mx(3, 1, 12), mx(4, 5, 12), mx(2, 7, 12), mx(5, 1, 12)],
-  "x = 2⅓ + 1½ + ¾ = 28/12 + 18/12 + 9/12 = 55/12 = 4 7/12",
-  lambda: (x := F(55, 12)) and x - F(7, 3) == F(3, 2)+F(3, 4))
-q(TY, f"{fr(3,4)} · x = {mx(2,1,4)} + {mx(1,1,2)}", "5",
-  [mx(2, 13, 16), "4", "3", "6"],
-  "¾·x = 15/4 ⇒ x = 15/4 · 4/3 = 5",
-  lambda: (x := 5) and F(3, 4)*x == F(9, 4)+F(3, 2))
-q(TY, f"(x + {fr(1,2)}) : {fr(2,3)} = {mx(2,1,4)}", "1",
-  ["2", mx(1, 1, 2), mx(1, 1, 4), mx(2, 7, 8)],
-  "x + ½ = 9/4 · 2/3 = 3/2 ⇒ x = 1",
-  lambda: (x := 1) and (x+F(1, 2))/F(2, 3) == F(9, 4))
-q(TY, f"{mx(2,1,2)} − {fr('x',4)} = {mx(1,3,4)}", "3", ["1", "4", fr(3, 4), "17"],
-  "x/4 = 2½ − 1¾ = ¾ ⇒ x = 3",
-  lambda: (x := 3) and F(5, 2)-F(x, 4) == F(7, 4))
-q(TY, "0,6·x + 1,8 = 0,9·x − 0,3", "7", ["5", "6", "3,5", "21"],
-  "1,8 + 0,3 = 0,9x − 0,6x ⇒ 2,1 = 0,3x ⇒ x = 7",
-  lambda: (x := 7) and F(6, 10)*x+F(18, 10) == F(9, 10)*x-F(3, 10))
-q(TY, "3,5·(x − 2) = 2,5·x + 1", "8", ["6", "1", "4", "9"],
-  "3,5x − 7 = 2,5x + 1 ⇒ x = 8",
-  lambda: (x := 8) and F(7, 2)*(x-2) == F(5, 2)*x+1)
-q(TY, "x : 0,25 − 1,5 = 10,5", "3", ["48", "0,75", "2,25", "12"],
-  "x : 0,25 = 12 ⇒ x = 12 · 0,25 = 3",
-  lambda: (x := 3) and x/F(1, 4)-F(3, 2) == F(21, 2))
-q(TY, f"{fr(2,3)}·(x − 6) = {fr(1,2)}·(x + 2)", "30", ["18", "6", "12", "24"],
-  "Ikkala tomonni 6 ga ko'paytiramiz: 4(x − 6) = 3(x + 2) ⇒ 4x − 24 = 3x + 6 ⇒ x = 30",
-  lambda: (x := 30) and F(2, 3)*(x-6) == F(1, 2)*(x+2))
-q(TY, f"{fr('2·x + 1',5)} = {fr('x + 5',3)}", "22", ["28", "20", "11", "4"],
-  "3(2x + 1) = 5(x + 5) ⇒ 6x + 3 = 5x + 25 ⇒ x = 22",
-  lambda: (x := 22) and F(2*x+1, 5) == F(x+5, 3))
-q(TY, f"{fr('x',2)} + {fr('x',3)} + {fr('x',6)} = 14", "14", ["7", "12", "28", "21"],
-  "½ + ⅓ + ⅙ = 1 ⇒ x = 14",
-  lambda: (x := 14) and F(x, 2)+F(x, 3)+F(x, 6) == 14, new=True)
-
-# IV. Nostandart (yangi turdagi) tenglamalar -----------------------------
-q("Tenglamani yeching (javobni arab raqamlarida yozing):", "XIV · (x − IX) = CXL", "19",
-  ["10", "9", "29", "24"],
-  "14·(x − 9) = 140 ⇒ x − 9 = 10 ⇒ x = 19",
-  lambda: (x := 19) and 14*(x-9) == 140, new=True)
-q("a ⊕ b = 3·a − 2·b amali berilgan. Tenglamani yeching:", "x ⊕ 6 = 27", "13",
-  ["5", "11", "7", "15"],
-  "3x − 12 = 27 ⇒ 3x = 39 ⇒ x = 13",
-  lambda: (x := 13) and 3*x-2*6 == 27, new=True)
-q("a ∗ b = a·b + a + b amali berilgan. Tenglamani yeching:", "4 ∗ x = 39", "7",
-  ["5", "8", "9", "35"],
-  "4x + 4 + x = 39 ⇒ 5x = 35 ⇒ x = 7",
-  lambda: (x := 7) and 4*x+4+x == 39, new=True)
-OPTS_ROOTS = ["ildizi yo'q", "1 ta", "2 ta", "7 ta", "cheksiz ko'p"]
-q("Tenglama nechta ildizga ega?", "7·(x + 3) = 7·x + 21", "cheksiz ko'p",
-  ["ildizi yo'q", "1 ta", "2 ta", "7 ta"],
-  "7x + 21 = 7x + 21 — har qanday x uchun to'g'ri ⇒ cheksiz ko'p ildiz",
-  lambda: all(7*(x+3) == 7*x+21 for x in range(50)), new=True)
-q("Tenglama nechta ildizga ega?", "5·(x − 2) = 5·x − 8", "ildizi yo'q",
-  ["1 ta", "2 ta", "5 ta", "cheksiz ko'p"],
-  "5x − 10 = 5x − 8 ⇒ −10 = −8 — noto'g'ri ⇒ ildizi yo'q",
-  lambda: all(5*(x-2) != 5*x-8 for x in range(-50, 50)), new=True)
-q("Tenglama ildizining raqamlari yig'indisini toping:", "(x − 1234) : 9 = 111 · 3", "10",
-  ["17", "12", "13", "8"],
-  "x − 1234 = 333·9 = 2997 ⇒ x = 4231 ⇒ 4 + 2 + 3 + 1 = 10",
-  lambda: (x := 4231) and F(x-1234, 9) == 333 and sum(map(int, str(x))) == 10, new=True)
-q("Tenglama ildizini toping va 2·x − 5 ifodaning qiymatini hisoblang:", "8·(x − 5) = 3·(x + 5)", "17",
-  ["11", "15", "21", "6"],
-  "8x − 40 = 3x + 15 ⇒ 5x = 55 ⇒ x = 11 ⇒ 2·11 − 5 = 17",
-  lambda: (x := 11) and 8*(x-5) == 3*(x+5) and 2*x-5 == 17, new=True)
-q("Agar 4·x − 7 = 29 bo'lsa, 12·x − 21 ifodaning qiymatini toping.", "", "87",
-  ["29", "81", "95", "108"],
-  "12x − 21 = 3·(4x − 7) = 3·29 = 87  (x ni topish shart emas!)",
-  lambda: (x := 9) and 4*x-7 == 29 and 12*x-21 == 87, new=True)
-q(TY, "((x : 3 + 12) · 5 − 40) : 6 = 15", "42", ["14", "126", "30", "18"],
-  "(…)·5 − 40 = 90 ⇒ (x : 3 + 12)·5 = 130 ⇒ x : 3 + 12 = 26 ⇒ x : 3 = 14 ⇒ x = 42",
-  lambda: (x := 42) and (((F(x, 3)+12)*5-40)/6) == 15)
-q("a ning qanday qiymatida tenglamaning ildizi x = 8 bo'ladi?", "3·(x + a) = 2·x + 20", "4",
-  ["2", "6", "12", "8"],
-  "x = 8 ni qo'yamiz: 3(8 + a) = 36 ⇒ 8 + a = 12 ⇒ a = 4",
-  lambda: (a := 4) and 3*(8+a) == 2*8+20, new=True)
-q("5·x − 13 = 2·x + 14 va a·x + 3 = 66 tenglamalar bir xil ildizga ega. a ni toping.", "", "7",
-  ["9", "4", "63", "6"],
-  "3x = 27 ⇒ x = 9;  9a + 3 = 66 ⇒ 9a = 63 ⇒ a = 7",
-  lambda: (x := 9) and 5*x-13 == 2*x+14 and 7*x+3 == 66, new=True)
-q("Tenglama ildizlari yig'indisini toping:", "(x − 6) · (2·x − 14) = 0", "13",
-  ["20", "6", "42", "7"],
-  "Ko'paytma 0 ga teng ⇒ x − 6 = 0 yoki 2x − 14 = 0 ⇒ x = 6, x = 7 ⇒ 6 + 7 = 13",
-  lambda: (6-6)*(2*6-14) == 0 and (7-6)*(2*7-14) == 0, new=True)
-q("Tenglamaning barcha ildizlari yig'indisini toping:", "x · x = 7 · x", "7",
-  ["0", "14", "2", "49"],
-  "x·x − 7x = 0 ⇒ x·(x − 7) = 0 ⇒ x = 0 yoki x = 7 ⇒ 0 + 7 = 7",
-  lambda: [x for x in range(-100, 100) if x*x == 7*x] == [0, 7], new=True)
-q(TY, "(x − 1) + (x − 2) + (x − 3) + … + (x − 10) = 45", "10",
-  ["5", "9", "45", "11"],
-  "10·x − (1 + 2 + … + 10) = 45 ⇒ 10x − 55 = 45 ⇒ x = 10",
-  lambda: (x := 10) and sum(x-k for k in range(1, 11)) == 45, new=True)
-q("Proporsiyadan x ni toping:", f"{fr(24,'x')} = {fr(36,45)}", "30",
-  ["20", "54", "32", "27"],
-  "24·45 = 36·x ⇒ x = 1080 : 36 = 30",
-  lambda: (x := 30) and F(24, x) == F(36, 45))
-
-# V. Tenglama tuzib yechiladigan masalalar --------------------------------
-q("Uchta ketma-ket natural sonning yig'indisi 156 ga teng. Ularning eng kattasini toping.", "",
-  "53", ["51", "52", "54", "55"],
-  "x + (x + 1) + (x + 2) = 156 ⇒ 3x = 153 ⇒ x = 51 ⇒ eng kattasi 53",
-  lambda: (x := 51) and 3*x+3 == 156 and x+2 == 53)
-q("Ota o'g'lidan 4 marta katta. 20 yildan keyin ota o'g'lidan 2 marta katta bo'ladi. O'g'il hozir necha yoshda?", "",
-  "10", ["20", "8", "5", "40"],
-  "4x + 20 = 2(x + 20) ⇒ 4x + 20 = 2x + 40 ⇒ x = 10",
-  lambda: (x := 10) and 4*x+20 == 2*(x+20))
-q("Tenglamani yeching (x — minutlarda):", "2 soat 15 min + x min = 3 soat 40 min", "85",
-  ["205", "125", "25", "95"],
-  "x = 220 − 135 = 85 minut (1 soat 25 min)",
-  lambda: (x := 85) and 135+x == 220, new=True)
-q("To'g'ri to'rtburchakning bo'yi enidan 7 sm uzun, perimetri 58 sm. Uning enini toping (sm).", "",
-  "11", ["18", "14", "7", "22"],
-  "2·(x + x + 7) = 58 ⇒ 2x + 7 = 29 ⇒ x = 11",
-  lambda: (x := 11) and 2*(x+x+7) == 58)
-q("3 ta daftar va 2 ta ruchka birgalikda 19&nbsp;000 so'm turadi. Ruchka daftardan 1&nbsp;500 so'm qimmat. Bitta daftar necha so'm?", "",
-  "3 200", ["3 800", "4 700", "3 500", "2 900"],
-  "3x + 2(x + 1500) = 19000 ⇒ 5x = 16000 ⇒ x = 3200",
-  lambda: (x := 3200) and 3*x+2*(x+1500) == 19000)
-
-assert len(Q) == 50, len(Q)
-
-SECTIONS = {
-    1: "I. Qavsli va ikki tomonli tenglamalar",
-    11: "II. Ko'p xonali sonlar, bo'lish va qulay usul",
-    21: "III. Oddiy va o'nli kasrli tenglamalar",
-    31: "IV. Nostandart (yangi turdagi) tenglamalar",
-    46: "V. Tenglama tuzib yechiladigan masalalar",
-}
-
-# ---------------------------------------------------------------- letters
-LET = "ABCDE"
-rng = random.Random(2027)
-slots = [i % 5 for i in range(50)]
-rng.shuffle(slots)
-for item, s in zip(Q, slots):
-    opts = list(item["dist"])
-    opts.insert(s, item["correct"])
-    item["opts"] = opts
-    item["key"] = LET[s]
-
-# ---------------------------------------------------------------- review of real exam items
-REAL = [
-    ("Tenglamani yeching", "7·(5 − x) + 2 = 5·(6 − x) + 1", "37 − 7x = 31 − 5x ⇒ x = 3"),
-    ("Tenglamani yeching", "(2300 − x) : 3 = 42 · 10", "2300 − x = 1260 ⇒ x = 1040"),
-    ("Hisoblang", "275·41 + 275·31 + 275·28", "275·100 = 27 500"),
-    ("Hisoblang", "(24·5 + 15·24)·55 − (8·24 + 24·12)·45", "480·55 − 480·45 = 4 800"),
-    ("Hisoblang", "36 : (9 − 5) + 4·(2 + 3·(5 − 1)) − 32", "9 + 56 − 32 = 33"),
-    ("Hisoblang (2024)", "23·25 − 23·22 + 3·7", "23·3 + 21 = 90"),
-    ("Hisoblang (2023)", "12 + 8 : (4 − 2)", "12 + 4 = 16"),
-    ("Hisoblang (2023)", "120·100 : 10·100", "chapdan o'ngga ⇒ 120 000"),
-]
-assert 7*(5-3)+2 == 5*(6-3)+1 and (2300-1040)//3 == 420
-assert 275*41+275*31+275*28 == 27500
-assert (24*5+15*24)*55-(8*24+24*12)*45 == 4800
-assert 36//(9-5)+4*(2+3*(5-1))-32 == 33
-assert 23*25-23*22+3*7 == 90 and 12+8//(4-2) == 16 and 120*100//10*100 == 120000
-
-# ---------------------------------------------------------------- HTML
-def qhtml(n, it):
-    star = '<span class="new">★ yangi</span>' if it["new"] else ""
-    eq = f'<div class="eq">{it["eq"]}</div>' if it["eq"] else ""
-    opts = "".join(f'<span class="opt"><b>{LET[i]})</b> {o}</span>' for i, o in enumerate(it["opts"]))
-    return (f'<div class="q"><div class="qh"><span class="num">{n}.</span> '
-            f'<span class="pr">{it["prompt"]}</span> {star}</div>{eq}<div class="opts">{opts}</div></div>')
-
-
-parts = []
+# ---- answer key
+grid = "".join(f'<div><span class="n">{n}.</span><span class="k">{it["key"]}</span> {it["correct"]}</div>'
+               for n, it in enumerate(Q, 1))
+sols = ""
 for n, it in enumerate(Q, 1):
-    if n in SECTIONS:
-        parts.append(f'<div class="sec">{SECTIONS[n]}</div>')
-    parts.append(qhtml(n, it))
-questions_html = "\n".join(parts)
+    eq = f' <span class="eqs">{it["eq"]}</span>.' if it["eq"] else ""
+    sols += (f'<div class="sol"><span class="n">{n}.</span> <span class="k">{it["key"]}</span> '
+             f'{var(html.escape(it["sol"], quote=False))}</div>')
+key_body = (f'<h2>Javoblar jadvali</h2><div class="grid5">{grid}</div>'
+            '<p class="note">Har bir katakda: savol raqami, to\'g\'ri variant harfi va javob qiymati. '
+            'Javoblar A–E variantlari bo\'yicha teng taqsimlangan (har biri 10 tadan).</p>'
+            f'<h2>Qisqa yechimlar</h2><div class="sol-list">{sols}</div>')
+(OUT / "answer_key.html").write_text(doc("Javoblar kaliti", f"{TITLE.title()} · 50 ta test · {SUB}", key_body), encoding="utf-8")
 
-real_rows = "".join(f"<tr><td>{h}</td><td>{e}</td><td>{s}</td></tr>" for h, e, s in REAL)
+# ---- design analysis
+orig = """
+<table><thead><tr><th style="width:24%">Mezon</th><th>1-savol: 7·(5 − x) + 2 = 5·(6 − x) + 1</th><th>2-savol (2024): (2300 − x) : 3 = 42 · 10</th></tr></thead><tbody>
+<tr><td>Tekshiriladigan tushuncha</td><td>Taqsimot qonuni, o'xshash hadlarni ixchamlash, noma'lumni bir tomonga yig'ish</td><td>Teskari amallar: noma'lum bo'linuvchi ichida, ayriluvchi sifatida</td></tr>
+<tr><td>Tenglama tuzilishi</td><td>a·(b − x) + c = d·(e − x) + f — noma'lum ikki tomonda, qavs ichida</td><td>(a − x) : b = c · d — o'ng tomon hisoblanadigan ifoda</td></tr>
+<tr><td>Sonlar turi va murakkabligi</td><td>Bir xonali natural sonlar; javob 3</td><td>To'rt xonali natural son; javob 1040</td></tr>
+<tr><td>Fikrlash qadamlari</td><td>4–5: qavs ochish → ixchamlash → ko'chirish → bo'lish</td><td>3: o'ng tomonni hisoblash → 3 ga ko'paytirish → ayiriluvchini topish</td></tr>
+<tr><td>Qavs / kasr / ko'paytirish / bo'lish</td><td>Qavs bor, ko'paytirish bor, kasr yo'q</td><td>Qavs, ko'paytirish va bo'lish bor, kasr yo'q</td></tr>
+<tr><td>Hisoblash yoki chuqur fikrlash</td><td>Asosan algoritmik, lekin «−x» koeffitsiyent tufayli ishora nazorati talab qilinadi</td><td>Hisoblash + teskari amal mantig'i</td></tr>
+<tr><td>Bola uchun qiyin joyi</td><td>−7x va −5x ni to'g'ri ko'chirish (2x = 6, x = −3 emas); +2 va +1 ni unutish</td><td>x ayriluvchi: x = 2300 − 1260, 2300 + 1260 emas; 42·10 ni oldin hisoblash</td></tr>
+<tr><td>Taxminiy qiyinlik</td><td>O'rta</td><td>Oson–o'rta</td></tr>
+</tbody></table>"""
 
-key_cells = ""
-for row in range(5):
-    key_cells += "<tr>" + "".join(
-        f'<td><span class="kn">{row*10+c+1}</span>{Q[row*10+c]["key"]}</td>' for c in range(10)) + "</tr>"
+context = """
+<table><thead><tr><th>«Hisoblang» savoli (kontekst uchun)</th><th>Javob</th><th>Tekshiriladigan ko'nikma</th></tr></thead><tbody>
+<tr><td>275·41 + 275·31 + 275·28</td><td>27 500</td><td>Umumiy ko'paytuvchini qavsdan chiqarish (qulay usul)</td></tr>
+<tr><td>(24·5 + 15·24)·55 − (8·24 + 24·12)·45</td><td>4 800</td><td>Ikki qatlamli qulay usul: 480·(55 − 45)</td></tr>
+<tr><td>36 : (9 − 5) + 4·(2 + 3·(5 − 1)) − 32</td><td>33</td><td>Ichma-ich qavslar, amallar tartibi</td></tr>
+<tr><td>23·25 − 23·22 + 3·7 (2024)</td><td>90</td><td>Qulay usul + qo'shimcha had</td></tr>
+<tr><td>12 + 8 : (4 − 2) (2023)</td><td>16</td><td>Amallar tartibi (chalg'ituvchi: 10)</td></tr>
+<tr><td>120·100 : 10·100 (2023)</td><td>120 000</td><td>Bir bosqichli amallar chapdan o'ngga (chalg'ituvchi: 120)</td></tr>
+</tbody></table>
+<p class="note">Birinchi rasmdagi kasrli «Hisoblang» savoli rasm sifati past bo'lgani uchun o'qilmadi va tahlilga kiritilmadi. Boshqa bo'limlar
+(Rim raqamlari, kasrlar yig'indisi, o'nli kasrlar) imtihon sonlar doirasini aniqlash uchun hisobga olindi.</p>"""
 
-sol_html = "".join(
-    f'<div class="sol"><b>{n}.</b> <span class="kk">{it["key"]}</span> {html.escape(it["sol"])}</div>'
-    for n, it in enumerate(Q, 1))
+blueprint = """
+<div class="box"><b>Imtihon portreti.</b> Savollar 4-sinf bitiruvchisi uchun mo'ljallangan: faqat natural sonlar, oddiy va o'nli kasrlar; manfiy sonlar,
+kvadrat tenglamalar, modul yo'q. Qiyinlik katta sonlardan emas, <i>tuzilishdan</i> kelib chiqadi: ishora, amallar tartibi, qavs oldidagi minus,
+ayriluvchi/bo'luvchi o'rnidagi noma'lum. Har savolda 4–5 ta variant bo'lib, chalg'ituvchilar tipik xatolardan tuziladi.</div>
+<ul>
+<li><b>Asosiy tuzilmalar:</b> qavsli chiziqli tenglama (ikki tomonda noma'lum); teskari amallar zanjiri; o'ng tomoni ifoda bo'lgan tenglama.</li>
+<li><b>Ko'nikmalar:</b> taqsimot qonuni, qulay usul, amallar tartibi, teskari amallar, kasrlar bilan amallar.</li>
+<li><b>Tipik tuzoqlar:</b> «−» ishorasini yo'qotish; x : 4 · 2 ni x : 8 deb o'qish; ayriluvchini topishda qo'shish o'rniga ayirish; o'ng tomonni hisoblamay qoldirish.</li>
+<li><b>Hisob / mantiq muvozanati:</b> taxminan 60% algoritmik hisob, 40% tuzilishni ko'ra bilish (qulay usul, ifodani butunligicha ko'rish).</li>
+</ul>"""
 
-css = (HERE / "style.css").read_text()
-doc = f"""<!DOCTYPE html><html lang="uz"><head><meta charset="utf-8">
-<title>Tenglamani yeching — 50 ta test savoli</title><style>{css}</style></head><body>
-<header>
-  <div class="kicker">Prezident maktablari 1-bosqich imtihoniga tayyorlov · Matematika</div>
-  <h1>TENGLAMANI YECHING — Savollar banki (50 ta test)</h1>
-  <div class="meta">Har bir savolda bitta to'g'ri javob bor · ★ — yangi turdagi (kelgusi yil kutilayotgan) savollar · Javoblar va qisqa yechimlar oxirida</div>
-</header>
-<section class="review">
-  <h2>Haqiqiy imtihon savollari tahlili («Hisoblang» va «Tenglamani yeching»)</h2>
-  <table class="real"><thead><tr><th>Turi</th><th>Savol</th><th>Yechim / javob</th></tr></thead><tbody>{real_rows}</tbody></table>
-  <p class="trend"><b>Kuzatuv:</b> savollar ① distributiv qonun (umumiy ko'paytuvchini qavsdan chiqarish), ② amallar tartibi,
-  ③ noma'lum qavs ichida va ikki tomonda turgan tenglamalar, ④ o'ng tomoni ifoda bo'lgan bo'lish tenglamalari asosida tuzilgan.
-  Har yili turi saqlanib, yangi element qo'shiladi: shuning uchun bankda ildizlar soni, yangi amal, Rim raqamlari, ildiz bo'yicha ifoda qiymati,
-  parametr va tenglama tuzishga oid savollar ham berilgan.</p>
-</section>
-<main class="cols">
-{questions_html}
-</main>
-<section class="answers">
-  <h2>Javoblar kaliti</h2>
-  <table class="key">{key_cells}</table>
-  <h2>Qisqa yechimlar</h2>
-  <div class="sols">{sol_html}</div>
-</section>
-</body></html>"""
-(HERE / "tenglamalar.html").write_text(doc, encoding="utf-8")
-from collections import Counter
-print("ok", Counter(it["key"] for it in Q))
+fam = Counter(it["family"] for it in Q)
+dist_rows = "".join(
+    f'<tr><td><span class="lvl">{LEVELS[k][0]}</span> {LEVELS[k][1]}</td><td>{LEVELS[k][2]}–{LEVELS[k][3]}</td>'
+    f'<td>{LEVELS[k][3] - LEVELS[k][2] + 1}</td><td>{d}</td></tr>'
+    for k, d in [("A", "1–3 qadam. Bitta g'oya: o'xshash hadlar, teskari amal, amallar tartibi, aralash son. Tuzoq bitta."),
+                 ("B", "3–5 qadam. Ikki tomonda noma'lum, qavs oldida minus, kasr va o'nli kasrlar, qulay usul, tenglama tuzish."),
+                 ("C", "Tuzilishni ko'rish talab qilinadi: noma'lum qisqarishi, ketma-ketlik yig'indisi, parametr, umumiy ildiz, yangi amal, teleskopik kasrlar.")])
+
+variation = """
+<table><thead><tr><th style="width:30%">Asl g'oya</th><th>Yangi savollardagi o'zgarish (misollar)</th></tr></thead><tbody>
+<tr><td>Ikki tomonda qavs, «−x» koeffitsiyent (7·(5 − x)…)</td><td>Qavslar soni va joyi o'zgartirildi: qavs oldida minus (14), uchta qavs (26), noma'lum qisqarib ketadi va qayta paydo bo'ladi (34), ikki tomonda bo'lish (28). Hech biri a·(b − x) + c = d·(e − x) + f shablonida emas.</td></tr>
+<tr><td>Teskari amallar, o'ng tomon ifoda ((2300 − x) : 3 = 42·10)</td><td>Noma'lum turli o'rinlarda: ayriluvchi qavs (3), bo'luvchi (5, 13), ichma-ich bo'lish (8), uch qatlamli qavslar zanjiri (31), so'z bilan berilgan «son o'yladim» (30).</td></tr>
+<tr><td>Qulay usul («Hisoblang» bo'limidan)</td><td>Qulay usul tenglama ichiga ko'chirildi: 37x + 63x − x (25), 60 : x + 40 : x (32), 3a + 2b = 17 ⇒ 6a + 4b + 5 (39).</td></tr>
+<tr><td>Amallar tartibi (120·100 : 10·100)</td><td>Tenglamaga aylantirildi: x : 4 · 2 = 50 (10), 156 − x · 4 = 64 (4).</td></tr>
+<tr><td>Rim raqamlari (P = XLV … savoli)</td><td>Tenglama Rim raqamlarida yozildi: XL·x − IX·x = CCXVII (33).</td></tr>
+<tr><td>Kasrlar (½ + 2⅓ + 3¼ − ⅓)</td><td>Aralash sonli tenglamalar (9, 20–22), sonning qismlari (16, 36), qoldiqdan qism (43), teleskopik yig'indi ½ + ⅙ + 1/12 + 1/20 (50).</td></tr>
+<tr><td>Yangi elementlar (kelgusi yil uchun)</td><td>Ildiz ustida amal (35), ildiz bo'yicha parametr (37), umumiy ildiz (38), ketma-ketlik yig'indilari (40, 41, 49), yangi amal kompozitsiyasi (47), ikki tenglikni qo'shish (48), vaqt birliklari + kasr (44).</td></tr>
+</tbody></table>"""
+
+qc = """
+<ul>
+<li>Har bir javob <b>aniq kasr arifmetikasi</b> bilan dastur orqali tekshirildi (questions.py): javob tenglamani qanoatlantiradi va
+keng oraliqda (asosan [−3000; 3000], 1/12 qadam bilan) tekshirilib, <b>yagona ildiz</b> ekani tasdiqlandi.</li>
+<li>Barcha ildizlar natural son yoki musbat kasr; manfiy son, ildizsiz yoki cheksiz ko'p ildizli tenglama yo'q. Faqat 49-savolda
+x·(x + 1) = 110 ko'rinishi bor — natural sonlar ichida yagona yechim (x = 10) mavjudligi tekshirilgan.</li>
+<li>Har savolda 5 ta variant; to'g'ri javob har bir savolda bitta va variantlar takrorlanmaydi. To'g'ri javoblar A–E bo'yicha 10 tadan taqsimlangan.</li>
+<li>Asl savollar bilan solishtirildi: hech bir savol asl tuzilmani faqat sonlarni almashtirib takrorlamaydi.</li>
+<li>Talabalar varianti: aniq 4 sahifa, A4, ikki ustun, sahifalarda 12 / 13 / 13 / 12 ta savol; javoblar alohida faylda.</li>
+</ul>"""
+
+fam_rows = "".join(f"<tr><td>{k}</td><td>{v}</td></tr>" for k, v in sorted(fam.items(), key=lambda t: -t[1]))
+an_body = (f'<h2>1. Asl imtihon savollari tahlili — «Tenglamani yeching»</h2>{orig}'
+           f'<h3>Kontekst: «Hisoblang» savollari</h3>{context}'
+           f'<h2>2. Imtihon chizmasi (blueprint)</h2>{blueprint}'
+           f'<h2>3. Qiyinlik taqsimoti</h2><table><thead><tr><th>Daraja</th><th>Savollar</th><th>Soni</th><th>Qiyinlik manbai</th></tr></thead><tbody>{dist_rows}</tbody></table>'
+           f'<p class="note" style="margin-top:2mm">Har bir daraja ichida savollar qiyinlashib boradi. Murakkab savollarda sonlar kichik qoldirildi — qiyinlik tuzilishdan keladi.</p>'
+           f'<h2>4. Yangi savollar asl savollardan qanday farq qiladi</h2>{variation}'
+           f'<h2>5. Sifat nazorati</h2>{qc}')
+(OUT / "analysis.html").write_text(doc("Savollar dizayni tahlili", f"{TITLE.title()} · {SUB}", an_body), encoding="utf-8")
+print("html written")
