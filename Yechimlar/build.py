@@ -136,3 +136,10 @@ tq = load("Tenglamalar_banki").Q
 (HERE / "html" / "hisoblang.html").write_text(booklet("HISOBLANG · YECHIMLAR", hq, HISOBLANG), encoding="utf-8")
 (HERE / "html" / "tenglama.html").write_text(booklet("TENGLAMANI YECHING · YECHIMLAR", tq, TENGLAMA), encoding="utf-8")
 print("html written")
+
+# English versions (same working, English number conventions and wording)
+sys.path.insert(0, str(ROOT / "English"))
+import en
+(HERE / "html" / "hisoblang_en.html").write_text(en.html(booklet("CALCULATE · SOLUTIONS", hq, HISOBLANG)), encoding="utf-8")
+(HERE / "html" / "tenglama_en.html").write_text(en.html(booklet("SOLVE THE EQUATION · SOLUTIONS", tq, TENGLAMA)), encoding="utf-8")
+print("english html written")

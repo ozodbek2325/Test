@@ -19,6 +19,16 @@ BRAND = "Iqidorlab"
 TITLE = "HISOBLANG"
 SUB = "Prezident maktabiga kirish imtihonlariga tayyorgarlik"
 
+# English version: BANK_LANG=en python3 build.py  (writes html/questions_en.html only)
+import os, sys
+EN = os.environ.get("BANK_LANG") == "en"
+if EN:
+    sys.path.insert(0, str(HERE.parent / "English"))
+    import en
+    Q = en.items(Q)
+    LEVELS = {k: en.LEVELS[k] + v[2:] for k, v in LEVELS.items()}
+    TITLE, SUB = "CALCULATE", en.SUB
+
 BASE_CSS = """
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
@@ -104,9 +114,13 @@ for p, (a, m, b) in enumerate(PAGES, 1):
     pages.append(f'<section class="page">{top}<div class="grid"><div class="col">{left}</div>'
                  f'<div class="col">{right}</div></div>{footer(p)}</section>')
 
-(OUT / "questions.html").write_text(
+_page = (
     f'<!DOCTYPE html><html lang="uz"><head><meta charset="utf-8"><title>{TITLE.capitalize()} — 50 ta savol</title>'
-    f'<style>{STUDENT_CSS}</style></head><body>{"".join(pages)}</body></html>', encoding="utf-8")
+    f'<style>{STUDENT_CSS}</style></head><body>{"".join(pages)}</body></html>')
+if EN:
+    (OUT / "questions_en.html").write_text(en.html(_page), encoding="utf-8")
+    raise SystemExit(0)
+(OUT / "questions.html").write_text(_page, encoding="utf-8")
 
 # ------------------------------------------------------------------ flowing documents (key, analysis)
 DOC_CSS = BASE_CSS + """
